@@ -1,3 +1,4 @@
 
 streamlit
 pandas
+pyspark==3.5.6
