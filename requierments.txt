@@ -1,8 +1,7 @@
-
 streamlit
 pandas
 numpy
-pyspark==3.5.6
+pyspark==4.3.0
 openpyxl
 xlrd
 pyarrow
