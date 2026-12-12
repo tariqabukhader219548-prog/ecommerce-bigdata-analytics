@@ -2,7 +2,3 @@ streamlit
 pandas
 numpy
 pyspark==4.3.0
-openpyxl
-xlrd
-pyarrow
-lxml
