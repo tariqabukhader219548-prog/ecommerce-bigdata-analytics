@@ -1,0 +1,9 @@
+
+[server]
+maxUploadSize = 250
+maxMessageSize = 300
+enableXsrfProtection = true
+enableCORS = false
+
+[browser]
+gatherUsageStats = false
