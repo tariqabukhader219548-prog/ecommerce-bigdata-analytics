@@ -3,12 +3,16 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import plotly.express as px
+import random
+
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql.types import StructType, StructField, StringType
 
-# -----------------------------
-# Page configuration
-# -----------------------------
+# =====================================================
+# 1. PAGE CONFIGURATION
+# =====================================================
+
 st.set_page_config(
     page_title="E-Commerce Big Data Analytics",
     page_icon="🛒",
@@ -16,283 +20,592 @@ st.set_page_config(
 )
 
 st.title("🛒 E-Commerce Big Data Analytics")
-st.caption("Big Data Analytics using Apache Spark")
+st.markdown(
+    "### Big Data Processing and Analytics using Apache Spark"
+)
 
-# -----------------------------
-# Spark session
-# -----------------------------
+# =====================================================
+# 2. CUSTOM STYLE
+# =====================================================
+
+st.markdown("""
+<style>
+.main {
+    background-color: #f7f9fc;
+}
+[data-testid="stMetric"] {
+    background-color: white;
+    padding: 15px;
+    border-radius: 10px;
+    border: 1px solid #e5e7eb;
+}
+</style>
+""", unsafe_allow_html=True)
+
+# =====================================================
+# 3. SPARK SESSION
+# =====================================================
+
 @st.cache_resource
-def create_spark():
-    return (
+def create_spark_session():
+
+    spark = (
         SparkSession.builder
         .master("local[2]")
         .appName("ECommerceBigDataAnalytics")
         .config("spark.driver.memory", "1g")
         .config("spark.sql.shuffle.partitions", "2")
+        .config("spark.ui.enabled", "false")
         .getOrCreate()
     )
 
+    spark.sparkContext.setLogLevel("ERROR")
+
+    return spark
+
+
 try:
-    spark = create_spark()
-    st.success(f"Apache Spark is running | Version: {spark.version}")
+    spark = create_spark_session()
+
+    st.success(
+        f"Apache Spark is running successfully | Version: {spark.version}"
+    )
+
 except Exception as e:
-    st.error(f"Spark initialization failed: {e}")
+    st.error(f"Spark initialization error: {str(e)}")
     st.stop()
 
-# -----------------------------
-# Sample dataset
-# -----------------------------
-def create_sample_data():
-    return pd.DataFrame({
-        "order_id": range(1, 101),
-        "customer_id": np.random.randint(1000, 1050, 100),
-        "product": np.random.choice(
-            ["Laptop", "Phone", "Tablet", "Headphones", "Keyboard"],
-            100
-        ),
-        "category": np.random.choice(
-            ["Electronics", "Accessories", "Computers"],
-            100
-        ),
-        "city": np.random.choice(
-            ["Nablus", "Jenin", "Ramallah", "Hebron"],
-            100
-        ),
-        "quantity": np.random.randint(1, 5, 100),
-        "price": np.random.randint(20, 1500, 100),
-        "order_date": pd.date_range(
-            "2026-01-01", periods=100
-        ).astype(str)
-    })
+# =====================================================
+# 4. GENERATE SAMPLE DATA
+# =====================================================
 
-# -----------------------------
-# Upload data
-# -----------------------------
-st.sidebar.header("Data Management")
+def generate_sample_data():
+
+    random.seed(42)
+    np.random.seed(42)
+
+    number_of_orders = 1000
+
+    products = [
+        "Laptop",
+        "Smartphone",
+        "Tablet",
+        "Headphones",
+        "Keyboard",
+        "Mouse",
+        "Monitor",
+        "Smart Watch"
+    ]
+
+    categories = [
+        "Computers",
+        "Electronics",
+        "Accessories"
+    ]
+
+    cities = [
+        "Nablus",
+        "Jenin",
+        "Ramallah",
+        "Hebron",
+        "Tulkarm"
+    ]
+
+    data = []
+
+    for i in range(number_of_orders):
+
+        product = random.choice(products)
+
+        if product == "Laptop":
+            category = "Computers"
+            price = random.randint(700, 1500)
+
+        elif product in ["Smartphone", "Tablet", "Smart Watch"]:
+            category = "Electronics"
+            price = random.randint(150, 1000)
+
+        else:
+            category = "Accessories"
+            price = random.randint(20, 250)
+
+        quantity = random.randint(1, 5)
+
+        data.append({
+            "order_id": i + 1,
+            "customer_id": random.randint(1000, 1250),
+            "product": product,
+            "category": category,
+            "city": random.choice(cities),
+            "quantity": quantity,
+            "price": price,
+            "order_date": str(
+                pd.Timestamp("2026-01-01")
+                + pd.Timedelta(days=random.randint(0, 180))
+            )[:10]
+        })
+
+    return pd.DataFrame(data)
+
+
+# =====================================================
+# 5. SIDEBAR AND DATA UPLOAD
+# =====================================================
+
+st.sidebar.title("📂 Data Management")
+
+st.sidebar.write(
+    "Upload your e-commerce dataset or use the sample dataset."
+)
 
 uploaded_file = st.sidebar.file_uploader(
-    "Upload an e-commerce CSV file",
+    "Upload CSV File",
     type=["csv"]
 )
 
 if uploaded_file is not None:
+
     try:
         pandas_df = pd.read_csv(uploaded_file)
-        st.sidebar.success("File uploaded successfully")
-    except Exception as e:
-        st.error(f"Could not read CSV: {e}")
-        st.stop()
-else:
-    st.sidebar.info("Using sample e-commerce data")
-    pandas_df = create_sample_data()
+        st.sidebar.success("File uploaded successfully!")
 
-# Normalize column names
-pandas_df.columns = [
-    str(c).strip().lower().replace(" ", "_")
-    for c in pandas_df.columns
-]
+    except Exception as e:
+        st.error(f"CSV reading error: {str(e)}")
+        st.stop()
+
+else:
+
+    pandas_df = generate_sample_data()
+
+    st.sidebar.info(
+        "Using generated sample dataset (1000 orders)"
+    )
+
+# =====================================================
+# 6. DATA PREPARATION
+# =====================================================
 
 if pandas_df.empty:
-    st.warning("The dataset is empty.")
+    st.error("The uploaded dataset is empty.")
     st.stop()
 
-if len(pandas_df.columns) == 0:
-    st.error("The CSV file has no columns.")
+# Standardize column names
+pandas_df.columns = [
+    str(col).strip().lower().replace(" ", "_")
+    for col in pandas_df.columns
+]
+
+# Avoid duplicate column names
+if pandas_df.columns.duplicated().any():
+    st.error("The CSV contains duplicate column names.")
     st.stop()
 
-# -----------------------------
-# Convert to Spark DataFrame
-# -----------------------------
+# Convert values into Spark-compatible strings
+pandas_df = pandas_df.replace(
+    [np.inf, -np.inf], np.nan
+)
+
+pandas_df = pandas_df.astype(object).where(
+    pd.notna(pandas_df), None
+)
+
+# =====================================================
+# 7. CONVERT TO SPARK DATAFRAME
+# =====================================================
+
 try:
-    pandas_df = pandas_df.replace({np.nan: None})
-    df = spark.createDataFrame(pandas_df)
+
+    schema = StructType([
+        StructField(str(col), StringType(), True)
+        for col in pandas_df.columns
+    ])
+
+    records = []
+
+    for row in pandas_df.itertuples(index=False, name=None):
+
+        records.append([
+            None if value is None else str(value)
+            for value in row
+        ])
+
+    df = spark.createDataFrame(
+        records,
+        schema=schema
+    )
+
 except Exception as e:
-    st.error(f"Spark could not process this dataset: {e}")
+
+    st.error(f"Spark data conversion error: {str(e)}")
     st.stop()
 
-# -----------------------------
-# Data overview
-# -----------------------------
+# =====================================================
+# 8. DATA OVERVIEW
+# =====================================================
+
+st.divider()
 st.header("1. Data Overview")
+
+total_records = df.count()
+total_columns = len(df.columns)
 
 col1, col2, col3 = st.columns(3)
 
-total_rows = df.count()
-total_columns = len(df.columns)
+col1.metric(
+    "Total Records",
+    f"{total_records:,}"
+)
 
-col1.metric("Total Records", f"{total_rows:,}")
-col2.metric("Total Columns", total_columns)
-col3.metric("Spark Version", spark.version)
+col2.metric(
+    "Total Columns",
+    total_columns
+)
 
-with st.expander("View uploaded dataset"):
-    st.dataframe(pandas_df, use_container_width=True)
+col3.metric(
+    "Spark Version",
+    spark.version
+)
 
-with st.expander("Data schema"):
-    df.printSchema()
-    st.code(df.schema.simpleString())
+with st.expander("View Original Dataset"):
 
-# -----------------------------
-# Data cleaning
-# -----------------------------
-st.header("2. Data Processing")
+    st.dataframe(
+        pandas_df,
+        width="stretch"
+    )
+
+with st.expander("View Spark Data Schema"):
+
+    st.code(df._jdf.schema().treeString())
+
+# =====================================================
+# 9. DATA CLEANING
+# =====================================================
+
+st.divider()
+st.header("2. Data Cleaning and Processing")
 
 original_count = df.count()
 
+# Remove duplicate records
 df = df.dropDuplicates()
+
+# Remove completely empty records
 df = df.na.drop(how="all")
 
 cleaned_count = df.count()
 
-st.metric(
-    "Duplicate / Empty Rows Removed",
-    original_count - cleaned_count
+removed_records = original_count - cleaned_count
+
+col1, col2 = st.columns(2)
+
+col1.metric(
+    "Original Records",
+    f"{original_count:,}"
 )
 
-# Convert numeric columns when possible
-for column in ["quantity", "price", "revenue"]:
+col2.metric(
+    "Records Removed",
+    f"{removed_records:,}"
+)
+
+st.success("Data cleaning completed using Apache Spark.")
+
+# =====================================================
+# 10. NUMERIC CONVERSION
+# =====================================================
+
+numeric_columns = [
+    "quantity",
+    "price",
+    "revenue"
+]
+
+for column in numeric_columns:
+
     if column in df.columns:
+
         df = df.withColumn(
             column,
-            F.col(column).cast("double")
+            F.regexp_replace(
+                F.col(column),
+                ",",
+                ""
+            ).cast("double")
         )
 
 # Calculate revenue
-if "revenue" not in df.columns:
-    if "quantity" in df.columns and "price" in df.columns:
-        df = df.withColumn(
-            "revenue",
-            F.col("quantity") * F.col("price")
-        )
+if "revenue" in df.columns:
 
-# -----------------------------
-# Analytics
-# -----------------------------
+    df = df.withColumn(
+        "revenue",
+        F.col("revenue")
+    )
+
+elif "quantity" in df.columns and "price" in df.columns:
+
+    df = df.withColumn(
+        "revenue",
+        F.col("quantity") * F.col("price")
+    )
+
+# =====================================================
+# 11. BUSINESS ANALYTICS
+# =====================================================
+
+st.divider()
 st.header("3. Business Analytics")
 
 if "revenue" in df.columns:
-    stats = df.agg(
+
+    revenue_stats = df.agg(
         F.sum("revenue").alias("total_revenue"),
         F.avg("revenue").alias("average_revenue"),
-        F.max("revenue").alias("maximum_revenue")
+        F.max("revenue").alias("maximum_revenue"),
+        F.min("revenue").alias("minimum_revenue")
     ).first()
+
+    total_revenue = revenue_stats["total_revenue"] or 0
+    average_revenue = revenue_stats["average_revenue"] or 0
+    maximum_revenue = revenue_stats["maximum_revenue"] or 0
 
     c1, c2, c3 = st.columns(3)
 
     c1.metric(
         "Total Revenue",
-        f"{stats['total_revenue'] or 0:,.2f}"
+        f"{total_revenue:,.2f}"
     )
 
     c2.metric(
         "Average Revenue",
-        f"{stats['average_revenue'] or 0:,.2f}"
+        f"{average_revenue:,.2f}"
     )
 
     c3.metric(
         "Maximum Revenue",
-        f"{stats['maximum_revenue'] or 0:,.2f}"
+        f"{maximum_revenue:,.2f}"
     )
 
+    # Revenue by category
     if "category" in df.columns:
+
         st.subheader("Revenue by Category")
 
         category_sales = (
             df.groupBy("category")
-            .agg(F.sum("revenue").alias("total_revenue"))
+            .agg(
+                F.sum("revenue").alias("total_revenue")
+            )
             .orderBy(F.desc("total_revenue"))
         )
 
         category_pd = category_sales.toPandas()
 
-        st.bar_chart(
-            category_pd.set_index("category")["total_revenue"]
+        fig = px.bar(
+            category_pd,
+            x="category",
+            y="total_revenue",
+            color="category",
+            title="Total Revenue by Category",
+            text_auto=".2s"
         )
 
-        st.dataframe(category_pd, use_container_width=True)
+        st.plotly_chart(
+            fig,
+            width="stretch"
+        )
 
+        st.dataframe(
+            category_pd,
+            width="stretch"
+        )
+
+    # Top products
     if "product" in df.columns:
-        st.subheader("Top Products")
+
+        st.subheader("Top Selling Products")
 
         top_products = (
             df.groupBy("product")
-            .agg(F.sum("revenue").alias("total_revenue"))
+            .agg(
+                F.sum("revenue").alias("total_revenue")
+            )
             .orderBy(F.desc("total_revenue"))
             .limit(10)
         )
 
-        st.dataframe(
-            top_products.toPandas(),
-            use_container_width=True
+        product_pd = top_products.toPandas()
+
+        fig = px.bar(
+            product_pd,
+            x="product",
+            y="total_revenue",
+            title="Top Products by Revenue",
+            color="product"
+        )
+
+        st.plotly_chart(
+            fig,
+            width="stretch"
         )
 
 else:
-    st.info(
-        "Revenue analysis requires either a revenue column "
+
+    st.warning(
+        "Revenue analysis requires a revenue column "
         "or both quantity and price columns."
     )
 
-# -----------------------------
-# Customer analytics
-# -----------------------------
+# =====================================================
+# 12. CUSTOMER ANALYTICS
+# =====================================================
+
+st.divider()
 st.header("4. Customer Analytics")
 
 if "customer_id" in df.columns:
-    customer_count = (
+
+    unique_customers = (
         df.select("customer_id")
         .distinct()
         .count()
     )
 
-    st.metric("Unique Customers", f"{customer_count:,}")
+    st.metric(
+        "Unique Customers",
+        f"{unique_customers:,}"
+    )
 
     customer_orders = (
         df.groupBy("customer_id")
-        .count()
-        .orderBy(F.desc("count"))
+        .agg(
+            F.count("*").alias("number_of_orders")
+        )
+        .orderBy(F.desc("number_of_orders"))
         .limit(10)
     )
 
-    st.subheader("Top Customers by Number of Orders")
-    st.dataframe(
-        customer_orders.toPandas(),
-        use_container_width=True
+    customer_pd = customer_orders.toPandas()
+
+    st.subheader("Top 10 Customers")
+
+    fig = px.bar(
+        customer_pd,
+        x="customer_id",
+        y="number_of_orders",
+        title="Customers by Number of Orders"
     )
 
-# -----------------------------
-# Geographic analytics
-# -----------------------------
+    st.plotly_chart(
+        fig,
+        width="stretch"
+    )
+
+    st.dataframe(
+        customer_pd,
+        width="stretch"
+    )
+
+else:
+
+    st.info(
+        "Customer analysis requires a customer_id column."
+    )
+
+# =====================================================
+# 13. GEOGRAPHICAL ANALYTICS
+# =====================================================
+
+st.divider()
+st.header("5. Geographic Analytics")
+
 if "city" in df.columns:
-    st.header("5. Geographic Analytics")
 
     city_sales = (
         df.groupBy("city")
-        .agg(F.count("*").alias("orders"))
-        .orderBy(F.desc("orders"))
+        .agg(
+            F.count("*").alias("number_of_orders")
+        )
+        .orderBy(F.desc("number_of_orders"))
     )
 
-    st.bar_chart(
-        city_sales.toPandas().set_index("city")["orders"]
+    city_pd = city_sales.toPandas()
+
+    fig = px.bar(
+        city_pd,
+        x="city",
+        y="number_of_orders",
+        color="city",
+        title="Orders by City"
     )
 
-# -----------------------------
-# Export results
-# -----------------------------
+    st.plotly_chart(
+        fig,
+        width="stretch"
+    )
+
+    st.dataframe(
+        city_pd,
+        width="stretch"
+    )
+
+else:
+
+    st.info(
+        "Geographic analysis requires a city column."
+    )
+
+# =====================================================
+# 14. DATA EXPORT
+# =====================================================
+
+st.divider()
 st.header("6. Export Processed Data")
 
-result_pd = df.limit(10000).toPandas()
+try:
 
-csv_data = result_pd.to_csv(index=False).encode("utf-8-sig")
+    processed_pd = df.limit(10000).toPandas()
 
-st.download_button(
-    label="Download Processed CSV",
-    data=csv_data,
-    file_name="processed_ecommerce_data.csv",
-    mime="text/csv"
+    csv_output = processed_pd.to_csv(
+        index=False
+    ).encode("utf-8-sig")
+
+    st.download_button(
+        label="⬇️ Download Processed Dataset",
+        data=csv_output,
+        file_name="processed_ecommerce_data.csv",
+        mime="text/csv"
+    )
+
+except Exception as e:
+
+    st.error(f"Export error: {str(e)}")
+
+# =====================================================
+# 15. FOOTER
+# =====================================================
+
+st.divider()
+
+st.success(
+    "E-Commerce data processing and analytics completed successfully!"
 )
 
-st.success("Data processing and analytics completed successfully.")
+st.markdown(
+    """
+    **Technology Stack**
 
-st.caption(
-    "Powered by Apache Spark | E-Commerce Big Data Analytics Project"
+    - Apache Spark / PySpark
+    - Python
+    - Streamlit
+    - Pandas
+    - Plotly
+
+    **Project:** Big Data Analytics in E-Commerce
+
+    **Processing Mode:** Distributed-data framework using Spark
+    in local execution mode on Streamlit Cloud.
+    """
 )
+
+
 
