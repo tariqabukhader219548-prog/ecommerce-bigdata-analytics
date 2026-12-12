@@ -1,50 +1,83 @@
 
 import streamlit as st
 import pandas as pd
+from pyspark.sql import SparkSession
+from pyspark.sql.functions import sum, count, avg, col
 
 st.set_page_config(
-    page_title="E-Commerce Analytics",
+    page_title="E-Commerce Big Data Analytics",
     page_icon="📊",
     layout="wide"
 )
 
 st.title("📊 E-Commerce Big Data Analytics")
-st.write("Upload your store data and explore business insights.")
+st.write("Batch data processing using Apache Spark")
 
 st.sidebar.header("Merchant Portal")
 merchant = st.sidebar.text_input("Store Name", "My Online Store")
 
-st.header("Upload Store Data")
-
 uploaded_file = st.file_uploader(
-    "Upload orders CSV file",
+    "Upload Orders CSV",
     type=["csv"]
 )
 
 if uploaded_file is not None:
+
     try:
-        df = pd.read_csv(uploaded_file)
+        pdf = pd.read_csv(uploaded_file)
 
-        st.success("File uploaded successfully!")
-        st.subheader("Data Preview")
-        st.dataframe(df.head(10), use_container_width=True)
+        st.subheader("Uploaded Data")
+        st.dataframe(pdf.head(10), use_container_width=True)
 
-        st.subheader("Dataset Information")
+        if st.button("Run Spark Analysis"):
 
-        col1, col2 = st.columns(2)
-        col1.metric("Total Records", len(df))
-        col2.metric("Total Columns", len(df.columns))
+            spark = (
+                SparkSession.builder
+                .appName("ECommerceAnalytics")
+                .master("local[*]")
+                .config("spark.driver.memory", "1g")
+                .getOrCreate()
+            )
 
-        st.subheader("Available Columns")
-        st.write(list(df.columns))
+            df = spark.createDataFrame(pdf)
 
-        st.info(
-            "Next step: connect this interface "
-            "to Apache Spark for batch processing."
-        )
+            st.success("Data loaded into Apache Spark successfully!")
+
+            col1, col2 = st.columns(2)
+            col1.metric("Total Records", df.count())
+            col2.metric("Total Columns", len(df.columns))
+
+            st.subheader("Spark Data Schema")
+            st.code(str(df.schema))
+
+            if "order_id" in df.columns:
+                orders = df.select("order_id").distinct().count()
+                st.metric("Number of Orders", orders)
+
+            if "total_amount" in df.columns:
+                revenue = df.select(
+                    sum("total_amount")
+                ).first()[0]
+
+                st.metric(
+                    "Total Revenue",
+                    f"{revenue:,.2f}" if revenue else "0"
+                )
+
+            st.subheader("Spark Data Preview")
+            st.dataframe(
+                df.limit(20).toPandas(),
+                use_container_width=True
+            )
+
+            spark.stop()
 
     except Exception as e:
-        st.error(f"Could not read the file: {e}")
+        st.error(f"Processing error: {e}")
+
+else:
+    st.info("Upload an orders CSV file to start.")
+
 
 else:
     st.info("Please upload an orders CSV file to begin.")
