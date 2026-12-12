@@ -2,5 +2,5 @@
 streamlit
 pandas
 numpy
-pyspark==4.1.0
 plotly
+pyspark==4.1.0
